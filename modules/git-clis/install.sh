@@ -17,11 +17,8 @@ needs_install() {
   [ "$(cat "$1" 2>/dev/null || true)" != "$2" ]
 }
 
-if ! needs_install "$GH_MARKER" "$GH_VERSION" && ! needs_install "$GLAB_MARKER" "$GLAB_VERSION"; then
-  exit 0
-fi
-
-if ! command -v curl >/dev/null; then
+if ! command -v curl >/dev/null &&
+  { needs_install "$GH_MARKER" "$GH_VERSION" || needs_install "$GLAB_MARKER" "$GLAB_VERSION"; }; then
   sudo apt-get -o DPkg::Lock::Timeout=300 update -qq
   sudo apt-get -o DPkg::Lock::Timeout=300 install -y -qq ca-certificates curl
 fi
@@ -45,4 +42,22 @@ if needs_install "$GLAB_MARKER" "$GLAB_VERSION"; then
     tar -xz -C "$TMP/glab"
   sudo install -m 0755 "$TMP/glab/bin/glab" /usr/local/bin/glab
   echo "$GLAB_VERSION" | sudo tee "$GLAB_MARKER" >/dev/null
+fi
+
+# Tokens come from the environment, so clone and push over HTTPS rather than SSH (glab's default).
+/usr/local/bin/glab config set --global git_protocol https
+
+# Let plain git use the same tokens: each CLI becomes git's credential helper for its host and reads
+# GH_TOKEN or GITLAB_TOKEN when git asks, so no token is stored. Without a token the helpers answer
+# nothing, and git falls back to whatever else is configured (GIT_ASKPASS, a prompt).
+if command -v git >/dev/null; then
+  /usr/local/bin/gh auth setup-git --hostname github.com --force
+
+  # glab has no setup-git; configure it the same way gh does: clear inherited helpers, then add glab.
+  GITLAB_GIT_HOST="$${GITLAB_HOST:-gitlab.com}"
+  GITLAB_GIT_HOST="$${GITLAB_GIT_HOST#*://}"
+  GITLAB_GIT_HOST="$${GITLAB_GIT_HOST%%/*}"
+  git config --global --unset-all "credential.https://$GITLAB_GIT_HOST.helper" || true
+  git config --global --add "credential.https://$GITLAB_GIT_HOST.helper" ''
+  git config --global --add "credential.https://$GITLAB_GIT_HOST.helper" '!/usr/local/bin/glab auth git-credential'
 fi

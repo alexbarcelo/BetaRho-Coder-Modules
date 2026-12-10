@@ -23,7 +23,17 @@ Requirements: Debian or Ubuntu (glibc) image with passwordless sudo, x64 or arm6
 
 ## git-clis
 
-Installs the GitHub CLI (`gh`) and the GitLab CLI (`glab`) into `/usr/local/bin`.
+Installs the GitHub CLI (`gh`) and the GitLab CLI (`glab`) into `/usr/local/bin`. Both CLIs
+authenticate with `GH_TOKEN` and `GITLAB_TOKEN` from the environment, so the module also:
+
+- sets `glab`'s `git_protocol` to `https` (`gh` already defaults to it);
+- makes `gh` and `glab` git's credential helpers for github.com and for GitLab (`GITLAB_HOST`, or
+  gitlab.com), so plain `git clone`/`push` over HTTPS use the same tokens. Nothing is written to disk
+  but the helper entries in `~/.gitconfig`; with no token set, git falls back to `GIT_ASKPASS` or a
+  prompt. Skipped if `git` is not installed.
+
+Don't set these tokens from Coder external auth for a host that external auth already handles: the
+helper answers before Coder's `GIT_ASKPASS`, and an expired token then fails instead of refreshing.
 
 ```hcl
 module "git_clis" {
