@@ -9,7 +9,7 @@ Installs `claude-agent-acp` and the `claude` CLI, and registers Claude Code in `
 ```hcl
 module "claude_acp" {
   count    = data.coder_workspace.me.start_count
-  source   = "git::https://github.com/alexbarcelo/betarho-coder-modules.git//modules/claude-acp?ref=v1.0.0"
+  source   = "git::https://github.com/alexbarcelo/betarho-coder-modules.git//modules/claude-acp"
   agent_id = coder_agent.main.id
 }
 ```
@@ -38,7 +38,7 @@ helper answers before Coder's `GIT_ASKPASS`, and an expired token then fails ins
 ```hcl
 module "git_clis" {
   count    = data.coder_workspace.me.start_count
-  source   = "git::https://github.com/alexbarcelo/betarho-coder-modules.git//modules/git-clis?ref=v1.0.0"
+  source   = "git::https://github.com/alexbarcelo/betarho-coder-modules.git//modules/git-clis"
   agent_id = coder_agent.main.id
 }
 ```
@@ -50,3 +50,65 @@ module "git_clis" {
 | `glab_version` | `1.138.0` | GitLab CLI release         |
 
 Requirements: Debian or Ubuntu image with passwordless sudo, x64 or arm64.
+
+## mise
+
+Installs [mise](https://mise.jdx.dev/) into `/usr/local/bin` and sets it up for every process in the
+workspace:
+
+- interactive bash and zsh shells run `mise activate`;
+- everything else the agent starts (ACP agents, scripts, IDE servers, non-interactive SSH) gets
+  `~/.local/share/mise/shims` on `PATH`, through a `coder_env`;
+- mise reads `GH_TOKEN` for GitHub API calls (it only looks for `GITHUB_TOKEN` by itself), so tool
+  downloads don't hit GitHub's anonymous rate limit. `GITLAB_TOKEN` mise already reads.
+
+Shims don't set a project's `[env]` variables or run its hooks, and they fail in a project whose
+mise config isn't trusted: trust the repository when you clone it (see below).
+
+```hcl
+module "mise" {
+  count    = data.coder_workspace.me.start_count
+  source   = "git::https://github.com/alexbarcelo/betarho-coder-modules.git//modules/mise"
+  agent_id = coder_agent.main.id
+}
+```
+
+| Variable       | Default     | Description               |
+|----------------|-------------|---------------------------|
+| `agent_id`     | required    | Coder agent to install on |
+| `mise_version` | `2026.12.6` | mise release              |
+
+Requirements: Linux image with passwordless sudo, x64 or arm64. If the template sets `PATH` in
+`coder_agent.env`, add the shims directory there instead: `coder_env` can't override it.
+
+## Cloning a repository after these modules
+
+Coder starts every script at once, so Coder's
+[git-clone](https://registry.coder.com/modules/git-clone) module would race these ones. Order
+it with `coder_script_order` (Coder v2.39+, provider v2.20+; older versions ignore the rule):
+
+```hcl
+module "git_clone" {
+  count    = data.coder_workspace.me.start_count
+  source   = "registry.coder.com/coder/git-clone/coder"
+  version  = "2.0.5"
+  agent_id = coder_agent.main.id
+  url      = data.coder_parameter.repo_url.value
+
+  # Runs in the repository on every start: trust its mise config, install its tools.
+  post_clone_script = <<-EOT
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mise trust
+    mise install
+  EOT
+}
+
+data "coder_script_order" "startup" {
+  rule {
+    phase = "start"
+    run   = ["module.git_clone"]
+    after = ["module.git_clis", "module.mise"]
+  }
+}
+```
